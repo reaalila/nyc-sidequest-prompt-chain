@@ -1,0 +1,16 @@
+.env*
+*.pem
+*.key
+*.p12
+.npmrc
+.vercel/
+node_modules/
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.log
+.idea/
+.DS_Store

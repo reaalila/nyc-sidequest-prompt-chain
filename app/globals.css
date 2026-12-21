@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+@theme {
+  --color-background: light-dark(#faf5eb, #241e1b);
+  --color-foreground: light-dark(#241e1b, #fff5ea);
+  --color-card: light-dark(#f0dcc2, #392e29);
+  --color-muted: light-dark(#695247, #e0c4b6);
+}
+body { background: var(--color-background); color: var(--color-foreground); }
+button { cursor: pointer; }
+[data-theme="dark"] [data-mode="dark"],
+[data-theme="light"] [data-mode="light"],
+html:not([data-theme="dark"], [data-theme="light"]) [data-mode="system"] {
+  background: #d08a68;
+  color: #241e1b;
+}
+main { padding-block: 6rem; }
