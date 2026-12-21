@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Map as MapIcon, MessageSquare, Play, Plus, Save, Trash2 } from "lucide-react";
 import { validateDraft, type Draft, type Step, type WorkspaceData, type Model } from "@/lib/drafts";
 import { Library, stepCount } from "./library";
@@ -8,13 +8,16 @@ import Shell, { type Tab } from "./shell";
 import { Runner, Media } from "./runs";
 import { saveDraft, deleteDraft } from "./actions";
 
-function Confirmation({ message, accept, close }: { message: string; accept: () => void; close: () => void }) {
+type PendingConfirmation = { message: string; accept: () => void; cancel?: () => void };
+
+function Confirmation({ message, accept, cancel, close }: PendingConfirmation & { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} onCancel={close} aria-labelledby="confirm-title" className="panel confirmation">
+  function dismiss() { close(); cancel?.(); }
+  return <dialog ref={ref} onCancel={dismiss} aria-labelledby="confirm-title" className="panel confirmation">
     <h2 id="confirm-title">{message}</h2>
     <div className="mt-4 flex justify-end gap-2">
-      <button autoFocus onClick={close}>Cancel</button>
+      <button autoFocus onClick={dismiss}>Cancel</button>
       <button className="danger" onClick={() => { close(); accept(); }}>Confirm</button>
     </div>
   </dialog>;
@@ -99,31 +102,20 @@ const tabHashes: Record<Tab, string> = {
   "Generated Media": "#generated-media",
 };
 
-function useWorkspaceTab() {
-  const [tab, setTab] = useState<Tab>("Prompt Chains");
-  useLayoutEffect(() => {
-    function syncTab() {
-      setTab((Object.keys(tabHashes) as Tab[]).find(name => tabHashes[name] === location.hash) ?? "Prompt Chains");
-    }
-    syncTab();
-    window.addEventListener("popstate", syncTab);
-    return () => window.removeEventListener("popstate", syncTab);
-  }, []);
+const editorHash = (chain: Draft | null) => chain?.id ? "#chain/" + chain.id : "";
 
-  function navigate(next: Tab) {
-    if (next === tab) return;
-    const url = new URL(window.location.href);
-    url.hash = tabHashes[next];
-    window.history.pushState(null, "", url);
-    setTab(next);
-  }
-  return [tab, navigate] as const;
+function writeHash(hash: string, replace = false) {
+  if (location.hash === hash) return;
+  const url = new URL(location.href);
+  url.hash = hash;
+  if (replace) history.replaceState(null, "", url);
+  else history.pushState(null, "", url);
 }
 
 export default function Workspace({ initial, email, issues }: { issues: Record<string,string | null>; initial: WorkspaceData | null; email?: string }) {
-  const [confirmation, setConfirmation] = useState<{ message: string; accept: () => void } | null>(null);
-  const [tab, navigate] = useWorkspaceTab();
-  const [previousTab, setPreviousTab] = useState(tab);
+  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
+  const [tab, setTab] = useState<Tab>("Prompt Chains");
+  const navigation = useRef(0);
   const [running, setRunning] = useState(false);
   const models = initial?.models ?? [];
   const [list, setList] = useState(initial?.drafts ?? []);
@@ -144,20 +136,58 @@ export default function Workspace({ initial, email, issues }: { issues: Record<s
     setRunSession(session => session + 1);
   }
 
-  if (tab !== previousTab) {
-    setPreviousTab(tab);
-    // Check only on departure so a run finishing in the background remains visible on return.
-    if (previousTab === "Run Chain" && !running) resetRunner();
-    if (tab === "Prompt Chains") {
-      setQuery("");
-      if (!dirty) {
-        setDraft(null);
-        setOpenSteps([]);
-        setNotice("");
-        setError("");
-      }
-    }
+  function selectTab(next: Tab) {
+    navigation.current++;
+    // Reset on departure only. Runs that finish in the background survive until viewed.
+    if (tab === "Run Chain" && next !== tab && !running) resetRunner();
+    if (next === "Prompt Chains" && tab !== next) setQuery("");
+    setTab(next);
   }
+
+  function navigate(next: Tab) {
+    if (next === "Prompt Chains") {
+      setQuery("");
+      switchTo(null, false, () => {
+        // Cancelling a return to the library should reveal the unsaved editor.
+        writeHash(editorHash(draft));
+        selectTab(next);
+      });
+      return;
+    }
+    writeHash(tabHashes[next]);
+    selectTab(next);
+  }
+
+  const onHistory = useEffectEvent(() => {
+    setConfirmation(null);
+    const hash = location.hash;
+    const nextTab = (Object.keys(tabHashes) as Tab[]).find(name => tabHashes[name] === hash);
+    if (nextTab && nextTab !== "Prompt Chains") {
+      selectTab(nextTab);
+      return;
+    }
+    const target = list.find(chain => editorHash(chain) === hash) ?? null;
+    if (dirty && (!target || draft?.id !== target.id)) {
+      // popstate already changed the URL. Only restore the previous URL on cancellation.
+      switchTo(target, false, () => writeHash(tab === "Prompt Chains" ? editorHash(draft) : tabHashes[tab]));
+      return;
+    }
+    if (hash && !target && initial) writeHash("", true);
+    selectTab("Prompt Chains");
+    if (!dirty) {
+      setDraft(target);
+      setOpenSteps([]);
+      setNotice(hash && !target ? "This prompt chain is no longer available." : "");
+      setError("");
+    }
+  });
+
+  useLayoutEffect(() => {
+    function sync() { onHistory(); }
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
 
   useEffect(() => {
     if (!dirty && !busy && !running) return;
@@ -181,13 +211,14 @@ export default function Workspace({ initial, email, issues }: { issues: Record<s
     }
   }, [openSteps]);
 
-  function switchTo(next: Draft | null, confirmed = false) {
+  function switchTo(next: Draft | null, confirmed = false, cancel?: () => void) {
     if (dirty && !confirmed) {
-      setConfirmation({ message: "Discard unsaved changes?", accept: () => switchTo(next, true) });
+      setConfirmation({ message: "Discard unsaved changes?", accept: () => switchTo(next, true), cancel });
       return;
     }
     window.scrollTo(0,0);
-    navigate("Prompt Chains");
+    writeHash(editorHash(next));
+    selectTab("Prompt Chains");
     setDraft(next);
     setOpenSteps([]);
     setNotice("");
@@ -208,6 +239,7 @@ export default function Workspace({ initial, email, issues }: { issues: Record<s
 
   async function persist(target: Draft, mode: "delete" | "save" | "duplicate") {
     if (busy) return;
+    const startedAt = navigation.current;
     setError("");
     setNotice("");
     setBusy(true);
@@ -229,9 +261,15 @@ export default function Workspace({ initial, email, issues }: { issues: Record<s
       const invalid = validateDraft(payload, models);
       if (invalid) return setError(invalid);
       const result = await saveDraft(payload);
-      if (!result.saved) return setError(result.error);
-      setList([result.saved, ...list.filter(d => d.id !== result.saved.id)]);
-      setDraft(result.saved);
+      const saved = result.saved;
+      if (!saved) return setError(result.error);
+      setList([saved, ...list.filter(d => d.id !== saved.id)]);
+      if (navigation.current !== startedAt) {
+        setDraft(current => current === target ? saved : current);
+        return;
+      }
+      writeHash(editorHash(saved));
+      setDraft(saved);
       setQuery("");
       if (mode === "duplicate") {
         window.scrollTo(0,0);

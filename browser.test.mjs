@@ -25,6 +25,7 @@ test("responsive library, workflow, themes, playground and media history", async
     export async function saveDraft(draft){
       window.saveCount=(window.saveCount||0)+1;
       window.lastSaved=draft;
+      if(window.delaySave) await new Promise(resolve=>{window.finishSave=resolve});
       return {saved:{...draft,id:draft.id||crypto.randomUUID(),revision:draft.revision+1}};
     }
     export async function deleteDraft(){return {error:null}}
@@ -131,6 +132,55 @@ test("responsive library, workflow, themes, playground and media history", async
         root.render(h(Workspace,{key:"reload",initial,issues:{}}));
         await tick();
         check(!window.ran && !window.resumeRun,"no automatic execution");
+        if(harness.reload==="editor"){
+          check(location.hash==="#chain/second" && find(".metadata input").value==="second" &&
+            find(".save-status").innerText==="Saved" && !window.saveCount,"editor reload uses latest saved data");
+          await navigate(0);
+          check(!find(".editor") && document.querySelectorAll(".chain-card").length===2,"Prompt Chains opens library");
+          history.back();
+          await tick();
+          check(find(".metadata input").value==="second","Back reopens saved editor");
+          history.forward();
+          await tick();
+          check(!find(".editor") && !location.hash,"Forward returns to library");
+          history.replaceState(null,"",new URL("#chain/first",location.href));
+          harness.reload="direct";
+          return location.reload();
+        }
+        if(harness.reload==="direct"){
+          check(find(".metadata input").value==="first" && !window.saveCount,"direct editor link");
+          await change(".metadata input","Edit to discard");
+          await click(".tabs button");
+          await click("dialog button");
+          check(location.hash==="#chain/first" && find(".metadata input").value==="Edit to discard","main tab protects edits");
+          await click(".toolbar button:nth-of-type(2)");
+          await click("dialog .danger");
+          check(location.hash==="#chain/first" && find(".metadata input").value==="first","discard keeps editor URL");
+          await click(".back");
+          check(!location.hash && !find(".editor"),"Library clears editor URL");
+          await click('[title="Delete chain"]');
+          await click("dialog .danger");
+          history.back();
+          await tick();
+          check(!location.hash && !find(".editor") && find(".chain-card h2").textContent==="second","deleted chain history fallback");
+          history.replaceState(null,"",new URL("#chain/%invalid",location.href));
+          harness.reload="invalid";
+          return location.reload();
+        }
+        if(harness.reload==="invalid"){
+          check(!find(".editor") && !location.hash && find(".library") &&
+            find("fieldset [role=status]").textContent.includes("no longer available"),"invalid editor fallback");
+          window.delaySave=true;
+          await click('[title="Duplicate chain"]');
+          await navigate(2);
+          await navigate(0);
+          window.finishSave();
+          await tick();
+          check(!find(".editor") && !location.hash && document.querySelectorAll(".chain-card").length===3,"late save stays in library");
+          await change(".library-tools input","second");
+          harness.reload="library";
+          return location.reload();
+        }
         if(harness.reload==="library"){
           check(find(".tabs [aria-current]").textContent==="Prompt Chains" && !find(".editor") &&
             !find(".library-tools input").value,"reset library");
@@ -173,7 +223,7 @@ test("responsive library, workflow, themes, playground and media history", async
       name.dispatchEvent(new Event("input",{bubbles:true}));
       await tick();
       for(const [i,mode] of ["dark","light","system"].entries()){
-        await navigate(i);
+        if(i!==0) await navigate(i);
         find('[data-mode='+mode+']').click();
         await tick();
         const dark=mode==="dark" || (mode==="system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -200,7 +250,8 @@ test("responsive library, workflow, themes, playground and media history", async
       history.forward();
       await tick();
       check(tabs[2].getAttribute("aria-current")==="page","Forward to media with unsaved edits");
-      await navigate(0);
+      await click(".tabs button");
+      await click("dialog button");
       check(find("fieldset input").value==="Draft","unsaved edits");
       find(".add").click();
       await tick();
@@ -276,6 +327,8 @@ test("responsive library, workflow, themes, playground and media history", async
         await change(active+".prompts label:last-child textarea","Plan {{request}}");
         await click(done);
         await click(".toolbar .primary");
+        const savedHash=location.hash;
+        check(savedHash==="#chain/"+find(".playground select").value && find(".editor"),"first save links new chain");
         check(saveCount===savedBefore+1 && lastSaved.steps.length===2 && lastSaved.steps[0].temperature===0 &&
           lastSaved.steps[1].user_template==="Review {{previous_output}}" && find(".save-status").innerText==="Saved","single complete save");
         await click(".back");
@@ -300,8 +353,10 @@ test("responsive library, workflow, themes, playground and media history", async
         await click(done);
         check(changed() && saveCount===savedBefore+1,"no autosave");
         await click(".toolbar .primary");
+        check(location.hash===savedHash && find(".editor"),"update stays in same editor");
         check(lastSaved.steps.map(s=>s.name).join(",")==="Updated plan,Review,Finish" && lastSaved.revision===1 &&
           saveCount===savedBefore+2 && find(".save-status").innerText==="Saved","updated chain saved together");
+        await navigate(0);
       }
       const initial={models:[{id:"a",provider:"google",identifier:"gemini-test",name:"Model",provider_name:"Google"}],
         drafts:[{id:"chain",name:"Personalized NYC SideQuest Generator",description:"An afternoon exploring Brooklyn",revision:3,
@@ -325,14 +380,26 @@ test("responsive library, workflow, themes, playground and media history", async
       check(!find(".chain-card"),"filtered library");
       await change(".search input","Brooklyn");
       await click(".chain-card h2 button");
+      check(location.hash==="#chain/chain","stable editor URL");
+      history.back();
+      await tick();
+      check(!location.hash && !find(".editor"),"Back to library");
+      history.forward();
+      await tick();
+      check(location.hash==="#chain/chain" && find(".editor"),"Forward to editor");
       check(find(".step-toggle").getAttribute("aria-expanded")==="false","collapsed");
       await click(".step-toggle");
       check(find(".step-name").offsetWidth,"step editor");
       await click('[title="Move step down"]');
       check(find(".editor .step-info strong").textContent==="Step 2","reorder");
+      history.back();
+      await tick();
+      await click("dialog button");
+      check(location.hash==="#chain/chain" && find(".editor .step-info strong").textContent==="Step 2","Back cancel keeps edits");
       await click(".back");
       await click("dialog .danger");
       await click('[title="Duplicate chain"]');
+      check(location.hash==="#chain/"+find(".playground select").value,"duplicate links its own editor");
       check(lastSaved.id===null && lastSaved.revision===0 && lastSaved.steps[0].id!==initial.drafts[0].steps[0].id
         && lastSaved.steps[0].name==="Step 1","independent copy");
       await click(".back");
@@ -509,14 +576,20 @@ test("responsive library, workflow, themes, playground and media history", async
         && find(detail+".guide li").innerText.includes("Park"),"compact itinerary summary and stops");
       fits("detail");
       await navigate(0);
-      const longChain={...initial.drafts[0],steps:Array.from({length:30},(_,i)=>({...initial.drafts[0].steps[0],id:String(i),name:"Action "+(i+1)}))};
+      const longChain={...initial.drafts[0],id:"second",steps:Array.from({length:30},(_,i)=>({...initial.drafts[0].steps[0],id:String(i),name:"Action "+(i+1)}))};
       root.render(h(Workspace,{key:"long",initial:{models:[],drafts:[longChain]},issues:{}}));
       await tick();
       check(find(".sequence").querySelectorAll("li").length===30 && find(".sequence li:last-child span").textContent==="30","wrapped numbered sequence");
       fits("long chain");
       await change(".library-tools input","Personalized");
       await click(".chain-card h2 button");
-      harness.reload="library";
+      check(location.hash==="#chain/second","editor before reload");
+      const saves=window.saveCount;
+      await change(".metadata input","Unsaved edit");
+      const unload=new Event("beforeunload",{cancelable:true});
+      window.dispatchEvent(unload);
+      check(unload.defaultPrevented && window.saveCount===saves,"unsaved reload guarded without saving");
+      harness.reload="editor";
       location.reload();
     }
     checkUI().catch(e=>parent.document.title="failed "+e.message);
