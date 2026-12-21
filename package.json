@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 3003",
     "lint": "eslint",
-    "test": "node --conditions=react-server --experimental-strip-types --test access.test.mjs workspace.test.mjs execution.test.mjs",
+    "test": "node --conditions=react-server --experimental-strip-types --test access.test.mjs oauth.test.mjs workspace.test.mjs execution.test.mjs",
     "test:browser": "node --test browser.test.mjs"
   },
   "dependencies": {

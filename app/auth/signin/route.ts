@@ -10,6 +10,8 @@ export async function POST(request: NextRequest) {
     provider: "google",
     options: {
       redirectTo: `${origin}/auth/callback`,
+      // A rejected Supabase login leaves Google's browser session active.
+      queryParams: { prompt: "select_account" },
     },
   });
 
