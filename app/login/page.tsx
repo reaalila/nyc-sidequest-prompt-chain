@@ -1,4 +1,5 @@
 
+import Theme from "../theme";
 import { Inter } from "next/font/google";
 import { AlertCircle, ArrowUpRight } from "lucide-react";
 
@@ -62,6 +63,7 @@ export default async function LoginPage({
     <main
       className={`${inter.className} flex min-h-dvh items-center justify-center bg-background px-5 py-8 text-foreground`}
     >
+      <Theme />
       {/* LOGIN CARD */}
       <section className="relative w-full max-w-[510px] overflow-hidden rounded-[24px] border-2 border-[#111111] bg-card px-8 py-9 shadow-[6px_6px_0px_#111111] sm:px-10 sm:py-10">
 

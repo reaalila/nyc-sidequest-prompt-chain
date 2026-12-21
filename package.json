@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -p 3003",
     "lint": "eslint",
-    "test": "node --conditions=react-server --experimental-strip-types --test access.test.mjs"
+    "test": "node --conditions=react-server --experimental-strip-types --test access.test.mjs workspace.test.mjs execution.test.mjs",
+    "test:browser": "node --test browser.test.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -19,6 +20,7 @@
     "server-only": "^0.0.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@tailwindcss/postcss": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

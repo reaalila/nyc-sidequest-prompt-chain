@@ -39,19 +39,68 @@ modules. Confirm deployed schema and grants before planning migrations.
   by code validation and formatting. Arbitrary order and providers need a
   separate executor. Do not relax the production checks.
 
-## Proposed next changes (no SQL applied)
+## Workspace and test execution
 
-1. Add superadmin-only chain drafts and draft steps with model foreign keys,
-   revision checks, audit fields and transactional reordering. Permit deletion
-   of draft steps and archive used chains. Never edit referenced versions.
-2. For testing, validate at least two prompts, compatible input/output types,
-   templates and model capabilities. Snapshot to a new immutable chain version
-   and isolated test mix with a slot. Explicitly distinguish test requests and
-   exclude them from production reporting and activation before enabling runs.
-3. Execute sequentially on the server with explicit previous-output binding,
-   record each attempt, validate the final itinerary and keep its snapshot
-   unpublished. Reuse the existing history relationships for inspection.
+The [workspace migration](supabase/migrations/20261220000100_prompt_chain_workspace.sql)
+is already installed on the shared project. Do not run it again. See the
+[original profile review](supabase/phase2.md). Apply only
+[the execution migration](supabase/migrations/20261221000100_chain_execution.sql)
+as one transaction in the Supabase SQL Editor as the project owner.
 
-Future remote name for private GitHub and separate Vercel projects is
-nyc-sidequest-prompt-chain. Configure the same two environment variables
-and allow the exact deployed callback URL when deployment is authorized.
+### Local and deployed configuration
+
+Keep NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY. Add
+GEMINI_API_KEY for the Gemini Developer API, GROQ_API_KEY for Groq and
+OPENAI_API_KEY for OpenAI as needed. Never use NEXT_PUBLIC_ for provider keys.
+Restart npm run dev after editing .env.local. Configure the same variables
+for the tool's Vercel environment and add the exact production origin
+followed by /auth/callback to Supabase Auth redirect URLs. Preserve all
+existing entries. Deploy the verified revision after setting variables.
+
+### Prompt contract
+
+Use Prompt Chains to edit shared drafts. Save before running. The saved
+revision must have 2–30 named steps, each with a user template and registered
+model. System instructions are optional. Null temperature omits the setting.
+The database rejects explicit temperatures on unsupported models.
+
+Both templates support {{request}} (also {{user_request}} or
+{{original_request}}) and {{previous_output}} (also {{input}} or
+{{previous_step_output}}). On step one, input is the request. Missing context
+is appended to the user prompt automatically, so plain instructions work.
+Replacement happens once. The previous response is passed verbatim, even
+when it is JSON. The last user prompt adds a JSON format contract. Only
+that response is parsed as an itinerary. The app sums stop costs in cents
+and activity plus incoming walk minutes, with zero walking for the first stop.
+No Maps or venue verification is performed.
+
+Provider keys google, gemini, google_ai and google_gemini select Gemini
+generateContent. Groq (provider key groq) and OpenAI use their respective
+chat/completions endpoints. Groq model IDs retain any namespace, including
+the openai/ prefix for GPT-OSS. The registry determines the
+model identifier. The provider must support text generation and JSON output
+on the final step. Missing keys and unrecognized providers block the UI.
+The provider can still reject a model, its permissions or its settings.
+
+### Run lifecycle and verification
+
+Select the saved chain under Run Chain and enter a request. A live run
+sends data to the configured providers and may incur charges. Leave the
+page open until completion. Switching tabs keeps the runner mounted.
+Each server action claims just the next frozen step and waits up to 45
+seconds for its provider. The original request, prompts, returned text,
+elapsed time and final itinerary or failure are visible to all superadmins.
+Avoid sensitive information. A closed page or failed database write may
+leave an interrupted record. Check Generated Media before retrying. After
+three minutes of inactivity the next start can replace the lock. No paid
+call is retried automatically.
+
+After a successful run, filter Generated Media by chain, open the result
+and compare the revision, expanded prompts, outputs and totals. Use a
+disposable chain for destructive manual tests. Check anonymous access in a
+private window and ordinary access with a non-superadmin test account.
+
+npm test runs in-memory SQL and mocked provider tests. Run npm run build
+-- --webpack followed by npm run test:browser for the isolated desktop and
+phone UI tests. Set CHROME_BIN outside the default macOS Chrome location.
+The browser fixture replaces server actions and uses no database or LLM.
